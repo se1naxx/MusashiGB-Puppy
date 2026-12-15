@@ -8,7 +8,8 @@
  *  - Timer: divider-edge model; overflow reloads TMA at once (strict Puppy).
  *  - PPU: scanline renderer with mode timing, STAT IRQ edge logic,
  *    window line counter, 10-sprite limit and DMG sprite priority.
- *  - APU: 4 channels, frame sequencer on DIV bit 12, length/sweep/envelope quirks.
+ *  - APU: 4 channels per Programming Manual ch.3 only (strict Puppy;
+ *    no DIV coupling, no Pan Docs ground). See the APU section.
  *  - OAM DMA, serial (no link partner), joypad IRQ.
  *  - Cartridges: ROM only, MBC1, MBC2, MBC3 (+RTC), MBC5.
  *  - Cartridge extension API (cart API v1, 0.8.1): a cartridge type
@@ -133,7 +134,9 @@ typedef struct {
     /* Dead fields from a removed borrowed envelope model; layout is
        kept for save-state compatibility, nothing reads them. */
     int envClock, envLocked, envShouldLock;
-    int sweepPer, sweepNeg, sweepShift, sweepTimer, sweepEn, shadow, negUsed;
+    int sweepPer, sweepNeg, sweepShift, sweepTimer;
+    int sweepEn, negUsed; /* dead: former sweep-enable/negate-used flags, layout only */
+    int shadow; /* sweep X(t-1): manual ch.3 recursion state, naive decomposition */
     int pos, volCode, sample;
     int lfsr, width, period;
 } Chan;
@@ -201,7 +204,8 @@ typedef struct {
     int power, fsStep, sampleAcc, accN;
     uint8_t aregs[0x30], wave[16];
     Chan ch[4];
-    float accL, accR, capL, capR;
+    float accL, accR;
+    float capL, capR; /* dead: former high-pass capacitor state, layout only */
     uint64_t waveFetchCyc;
     int waveFetchOff;
     /* pixel FIFO PPU (mode 3, dot by dot) */
@@ -329,11 +333,9 @@ typedef struct {
     uint8_t lcdcPrev; /* dead: former delayed-LCDC view, layout only;
                          the fetcher reads the live LCDC register */
     uint8_t lcdOnLine; /* dead: former LCD-on line field, layout only */
-    /* H3 (0.8.9): g.cycles at the most recent NR52 ON (APU enable).
-       The trigger-delay phase (lf) is referenced to this, not to
-       power-on; SameSuite align_cpu proves the alignment is to the
-       APU's enable time. Carved from reserved[] (8 bytes) so
-       sizeof(GB) is unchanged (274888); no save-state size change. */
+    /* Dead: former trigger-delay phase reference (NR52 ON time).
+       That model is removed in strict Puppy; nothing reads this
+       field. Kept only for the save-state layout. */
     uint64_t apuOnCyc;
     /* STOP mode (plain STOP, 2026-12-10): 1 while the CPU is stopped
        waiting for a joypad line (P10-P13) to go low. Carved from
@@ -371,26 +373,31 @@ static uint32_t pal[4] = {0xE0F8D0, 0x88C070, 0x346856, 0x081820};
 static uint32_t outfb[256 * 224]; /* 160x144 normally, 256x224 in SGB mode */
 static int rt = 4;              /* real-time T-cycles per M-cycle (2 in CGB double speed) */
 static int colorCorrection = 1;
-static int popReduction = 0; /* host audio option; analog mapping is unknown (see apuTick) */
+static int popReduction = 0; /* accepted host option, no-op: the former
+   d/7.5 DAC-style scaling had no primary ground and is removed;
+   one naive host mapping remains (see apuTick). */
 static int bootAnim = 1;       /* show the boot logo animation before the game */
 static void bootLogoVram(void); /* forward: called from the FF50 handover (0.8.4) */
 static uint16_t hwDivc0(void); /* forward: FF50 handover phase (fix-cpu N11) */
 static void hwPpuPhase(uint8_t *ly, int *dot, int *mode);
 static uint8_t dmgBoot[0x100], cgbBoot[0x900];
 static int haveDmgBoot, haveCgbBoot;
-/* Original re-implementation of the DMG power-on sequence (not Nintendo's code): the logo tiles
-   are already in VRAM; this scrolls them down from the top for 100 steps of 2 frames, plays the
-   two-note chime when the logo lands, waits ~1 s, then hands over to the cartridge via FF50. */
+/* Host-designed logo scroll (not Nintendo's code, not a hardware
+   power-on claim): logo tiles are already in VRAM; this scrolls
+   them down, waits, then hands over via FF50. The former GBEmu
+   chime writes (NR52/NR51/NR50/NR13/NR14) are removed: manual
+   ch.3 does not state a boot chime, so the APU stays in the
+   naive All Sounds OFF state until the program writes NR52. */
 static const uint8_t bootStub[] = {
-    0x31,0xFE,0xFF, 0x21,0x26,0xFF, 0x0E,0x11, 0x3E,0x80, 0x32, 0xE2, 0x0C, 0x3E,0xF3, 0xE2, 0x32,
-    0x3E,0x77, 0x77, 0x3E,0xFC, 0xE0,0x47, 0x26,0x00, 0x3E,0x64, 0x57, 0xE0,0x42, 0x3E,0x91, 0xE0,0x40,
+    0x31,0xFE,0xFF, 0x00,0x00,0x00, 0x00,0x00, 0x00,0x00, 0x00, 0x00, 0x00, 0x00,0x00, 0x00, 0x00,
+    0x00,0x00, 0x00, 0x3E,0xFC, 0xE0,0x47, 0x26,0x00, 0x3E,0x64, 0x57, 0xE0,0x42, 0x3E,0x91, 0xE0,0x40,
     0x06,0x01,
     /* 0025 */ 0x1E,0x02,                                  /* 2 frames per step */
     /* 0027 */ 0xF0,0x44, 0xFE,0x90, 0x20,0xFA,            /* wait LY == 144 */
     /* 002D */ 0xF0,0x44, 0xFE,0x90, 0x28,0xFA,            /* wait LY != 144 */
     /* 0033 */ 0x1D, 0x20,0xF1,
     /* 0036 */ 0x0E,0x13, 0x24, 0x7C, 0x1E,0x83, 0xFE,0x62, 0x28,0x06, 0x1E,0xC1, 0xFE,0x64, 0x20,0x06,
-    /* 0046 */ 0x7B, 0xE2, 0x0C, 0x3E,0x87, 0xE2,           /* chime: NR13 = e, NR14 = $87 */
+    /* 0046 */ 0x00, 0x00, 0x00, 0x00,0x00, 0x00,           /* former chime trigger removed (no primary ground) */
     /* 004C */ 0xF0,0x42, 0x90, 0xE0,0x42, 0x15, 0x20,0xD1, 0x05, 0x20,0x04, 0x16,0x20, 0x18,0xCA,
     /* 005B */ 0x3E,0x01, 0xE0,0x50, 0x18,0xFE};
 static int forceDmg = 0;
@@ -667,7 +674,9 @@ static void sgbAttrChr(void) {
     }
 }
 
-/* Convert an RGB555 color to RGB32 (no LCD color correction). */
+/* Convert an RGB555 color to RGB32 for the host framebuffer. The
+   5-to-8-bit expansion is a host display choice; the manual records
+   the 15-bit color values, not this expansion. */
 static uint32_t sgbRgb32(uint16_t c) {
     uint32_t r = c & 31, gg = (c >> 5) & 31, b = (c >> 10) & 31;
     return (((r << 3) | (r >> 2)) << 16) | (((gg << 3) | (gg >> 2)) << 8) | ((b << 3) | (b >> 2));
@@ -1020,8 +1029,11 @@ static void sgbDispatch(void) {
                   no counterpart here and are unimplemented. */
         if (sgbPkt[1] & 0x04) sgbIconSuppress = 1;
         break;
-    default: break; /* No-op commands (SOUND, SOU_TRN, ATRC_EN, ...):
-                       received, ignored (design §5). */
+    default: break; /* Commands with a manual citation but no
+                       implementation here (SOUND, SOU_TRN, ATRC_EN,
+                       DATA_SND, DATA_TRN, JUMP, PAL_PRI, ...) and
+                       unknown codes alike: received and ignored.
+                       Unimplemented, not "no-op on hardware". */
     }
 }
 
@@ -1631,7 +1643,10 @@ static uint8_t cartRamRead(uint16_t a) {
     if (g.mbc == MBC_EXT && cartExt) { EmuCartCtx c = extCtx(); return cartExt->ramRead(&c, a); }
     /* Disabled/no-RAM and not-used-selection read values are not stated
        in the manual. $FF below is an unknown-value host placeholder,
-       not a primary-derived open-bus claim. */
+       not a primary-derived open-bus claim. ROM-only+RAM types
+       (08h/09h, g.mbc == 0) have no MBC gate register in the manual,
+       so their RAM window is always enabled here; that always-on
+       shape is a naive reading, not a stated gate rule. */
     if (!g.ramEn && g.mbc) return 0xFF;
     if (g.mbc == 3 && g.ramBank >= 8) {
         if (g.hasRtc && g.ramBank <= 0x0C) return g.rtcL[g.ramBank - 8];
@@ -1698,6 +1713,17 @@ static void cartInit(void) {
     else if (t == 5 || t == 6) { g.mbc = 2; ram = 512; }
     else if (t >= 0x0F && t <= 0x13) g.mbc = 3;
     else if (t >= 0x19 && t <= 0x1E) g.mbc = 5;
+    /* Unsupported / unknown types (TAMA5/HuC1/HuC3, MMM01, MBC6, MBC7
+       without a plugin, Pocket Camera, ...) are unimplemented, not
+       ROM+RAM: do not expose a RAM window from the $0149 code alone.
+       The GBEmu skeleton fell back to ROM-only with the header RAM
+       size still allocated and always enabled, which silently gave
+       such cartridges a working 8 KiB RAM window. Only the manual's
+       ROM / ROM+RAM / ROM+RAM+BATTERY types (00h/08h/09h) keep RAM
+       with g.mbc == 0. A cartridge extension, when attached for a
+       non-built-in type, replaces ramSize below; that path is a host
+       plugin outside the Puppy proof scope, not core support. */
+    if (g.mbc == 0 && t != 0x00 && t != 0x08 && t != 0x09) ram = 0;
     g.battery = (t == 3 || t == 6 || t == 9 || t == 0x0F || t == 0x10 || t == 0x13 || t == 0x1B || t == 0x1E);
     g.hasRtc = (t == 0x0F || t == 0x10);
     g.hasRumble = (t == 0x1C || t == 0x1D || t == 0x1E);
@@ -1749,7 +1775,24 @@ static void ioWrite(uint16_t a, uint8_t v);
    structural placeholders, not hardware claims. No window,
    STAT, palette or LY glitch is modelled: behaviours the manual
    does not state are unimplemented, not approximated from
-   secondary records. */
+   secondary records.
+   GBEmu skeleton audit (2026-12-16, docs/GBEMU-PPU-SKELETON-
+   2026-12-16.md): the dot-by-dot shape itself (8-pixel BG FIFO
+   pushed only when empty, 8-slot OBJ shift register merged
+   ahead of output, one output pixel per dot, fetcher stall
+   while the FIFO is non-empty) is inherited structure, not a
+   documented procedure. Emergent stalls are therefore naive:
+   first pixel 3 fetch dots after mode 3 starts, window start
+   loses 2 output dots, a sprite fetch loses 2 output dots.
+   CGB BG attribute bit layout (palette/bank/flip/priority as
+   decoded in fetchDataAddr/outputPixel) and OBJ attribute bits
+   beyond the manual sec.1.7 flag list were not re-confirmed
+   against a primary text in this audit: UNKNOWN, kept naive.
+   fb/disp double buffering and the VBlank copy are host
+   presentation, not hardware behaviour. Duplicate fields
+   (mode/statMode/regMode, lycCoinc vs LY==LYC, dead fetcher
+   fields) are state-layout residue, not separate hardware
+   latches. */
 static void updateLycCoinc(void) { g.lycCoinc = (g.ly == g.lyc) ? 4 : 0; }
 static void ppuSetMode(int m) {
     if (m == g.mode) return;
@@ -1831,7 +1874,11 @@ static void lineStart(void) {
 /* OAM search of one object (naive: one per dot in mode 2, first
    10 on the line in OAM order; manual: up to 10 per line, OBJ
    height from LCDC bit 2, y=16 is the top edge). The LCDC.2
-   sample point is unknown; the live register is read. */
+   sample point is unknown; the live register is read. X is not
+   consulted here, so X=0 / X>=168 objects still count toward
+   the 10 (unknown). mode3Start finishes an incomplete scan in
+   one dot: state-repair for restored/inconsistent state only,
+   not a hardware claim. scanLine=ly+1 is an encoding trick. */
 static void scanObj(void) {
     int i = g.scanIdx++;
     if (g.sprN >= 10) return;
@@ -1876,8 +1923,12 @@ static int fetchDataAddr(int hi) {
 static void fetchStep(void) {
     if (g.fstep >= 3) return;
     if (g.fstep == 0) {
-        if (!(g.lcdc & 0x20)) g.winMode = 0;
-        g.frow = g.scy;
+        /* No mid-line window-disable fallback: once the window has
+           started on a line it fetches to the line end (naive;
+           LCDC bit 5 mid-line semantics are not stated in the
+           manual). The former GBEmu fallback to BG fetching with
+           the window fetcher position had no primary ground. */
+        g.frow = g.scy; /* dead field, layout only */
         int x = g.winMode ? (g.fx & 31) : (((g.scx >> 3) + g.fx) & 31);
         int map = g.winMode ? ((g.lcdc & 0x40) ? 0x1C00 : 0x1800)
                             : ((g.lcdc & 8) ? 0x1C00 : 0x1800);
@@ -1931,6 +1982,12 @@ static void mergeSprite(int i) {
     }
 }
 
+/* Palette registers (BGP/OBP, CGB palette RAM) and LCDC bits
+   0/1 are read live at the output dot: mid-line writes affect
+   the next output pixel. Sample points are unknown (naive).
+   Transparent OBJ pixels never merge and never block lower
+   priority objects (naive). The OBJ FIFO is not cleared when
+   the window starts; BG FIFO contents are discarded then. */
 static void outputPixel(void) {
     int c = g.bgC[g.bgH], a = g.bgA[g.bgH];
     g.bgH++; g.bgN--;
@@ -1974,13 +2031,21 @@ static void outputPixel(void) {
    (naive geometry; Appendix 1 sec.2.1.3 multiple windows via
    WX>=167 in HBlank then works by the same per-line rule).
    No Y-condition latch, trigger counter or insert/blank pixel
-   is stated in the manual, so none is modelled. On DMG, LCDC
+   is stated in the manual, so none is modelled. The trigger
+   is a per-dot equality lx == WX-7 with live WX/WY/LCDC: a
+   mid-line WX write ahead of lx starts the window later on
+   the same line, a write at/behind lx does not (naive
+   geometry, unknown). On DMG, LCDC
    bit 0 turning BG off also suppresses the window (naive;
    the manual states the BG on/off difference only). */
 static int winWanted(void) {
     return (g.lcdc & 0x20) && (g.cgb || (g.lcdc & 1)) &&
            g.wy <= 143 && g.ly >= g.wy && g.wx >= 7 && g.wx <= 165;
 }
+
+/* Naive output-x geometry: before fine-scroll discard ends the
+   next output pixel is at x=-(remaining discard). */
+static int curPos(void) { return g.scrollPhase ? -(g.drop8 - g.dcount) : g.lx; }
 
 static void mode3Dot(void) {
     /* Sprite fetch in progress: output and BG fetcher stall.
@@ -1991,8 +2056,8 @@ static void mode3Dot(void) {
         mergeSprite(g.sprCur);
         return;
     }
-    if (!g.winMode && !g.wxJust && winWanted() && g.lx == (int)g.wx - 7) {
-        g.winMode = 1; g.winFetching = 1; g.wxJust = 1; g.winLine++;
+    if (!g.winMode && winWanted() && g.lx == (int)g.wx - 7) {
+        g.winMode = 1; g.winFetching = 1; g.wxJust = 0; /* dead field */ g.winLine++;
         g.bgN = 0; g.bgH = 0; g.fx = 0; g.fstep = 0;
         g.discard = 0; g.scrollPhase = 0; g.firstFetch = 0;
     }
@@ -2014,7 +2079,7 @@ static void mode3Dot(void) {
        display and no fetch on either model (naive; no CGB
        fetch-anyway rule is stated). A passed object is skipped. */
     if (g.lcdc & 2) {
-        int pos = g.scrollPhase ? -8 + g.dcount : g.lx;
+        int pos = curPos();
         int m = pos + 8;
         for (int k = 0; k < g.sprN; k++) {
             if (g.sprDone & (1 << k)) continue;
@@ -2032,22 +2097,9 @@ static void mode3Dot(void) {
     if (g.bgN > 0) outputPixel();
 }
 
-static int curPos(void) { return g.scrollPhase ? -8 + g.dcount : g.lx; }
-static int spritePending(void) {
-    if (!(g.lcdc & 2)) return 0;
-    int m = curPos() + 8;
-    for (int k = 0; k < g.sprN; k++) {
-        if (g.sprDone & (1 << k)) continue;
-        int x = g.oam[g.spr[k] * 4 + 1];
-        if (x >= m && x >= 1 && x < 168) return 1;
-    }
-    return 0;
-}
-
 static void ppuDot(void) {
-    if (g.pendDots && --g.pendDots == 0) {
-        ioWrite((uint16_t)g.pendAddr, (uint8_t)g.pendVal);
-    }
+    g.pendDots = 0; /* dead GBEmu landing mechanism: never executed;
+                       PPU writes land in wr() at dot 0 (unknown phase) */
     g.dot++;
     if (g.ly < 144) {
         if (g.mode == 2) {
@@ -2063,7 +2115,7 @@ static void ppuDot(void) {
             }
         } else if (g.mode == 3) {
             mode3Dot();
-            if (g.lx >= 160 && !spritePending() && !g.sprFetch) {
+            if (g.lx >= 160 && !g.sprFetch) { /* mode 3 ends at 160 output pixels; a fetch already started completes (naive). No pending-sprite guard. */
                 ppuSetMode(0);
 #ifdef PPU_PROBE
                 ppuProbeMode(0);
@@ -2109,8 +2161,6 @@ static void ppuTickN(int n) {
 static void ppuTick(void) { ppuTickN(rt); }
 
 /* ------------------------------------------------------------------ APU */
-static void chOff(int i) { g.ch[i].on = 0; }
-
 static int sweepCalc(void) {
     Chan *c = &g.ch[0];
     int nf = c->shadow >> c->sweepShift;
@@ -2134,6 +2184,14 @@ static int sweepCalc(void) {
    apuTick, reset on power-on) firing length every 2, sweep every
    4, envelope every 8 steps, all coinciding at step 0. Phase
    assignment and origin are UNKNOWN placeholders. */
+/* Whether the length/envelope/sweep timers advance while their
+   channel is OFF (length expiry, DAC off, never triggered) is not
+   stated in the manual: UNKNOWN. Naive GBEmu-inherited form kept
+   and marked: frameSeq timers run whenever power is on (length
+   only while lenEn; a continuous-mode counter is frozen, which is
+   likewise unstated), while the frequency timers in apuTick run
+   only while the channel is on. Envelope volume clamps at 0/15
+   and its timer keeps cycling at the bound (unstated, UNKNOWN). */
 static void frameSeq(void) {
     if (!g.power) return;
     int s = g.fsStep;
@@ -2215,6 +2273,9 @@ static void ch4StepLfsr(void) {
 }
 
 static void apuWrite(uint16_t a, uint8_t v) {
+    /* Wave RAM writes land even in All Sounds OFF (the manual
+       bars mode-register setting there and says nothing about
+       wave RAM): UNKNOWN, naive direct access kept. */
     if (a >= 0xFF30) { g.wave[a - 0xFF30] = v; return; }
     int r = a - 0xFF10;
     if (a == 0xFF26) {
@@ -2225,21 +2286,18 @@ static void apuWrite(uint16_t a, uint8_t v) {
                wave-RAM statement: lengths reset with the rest,
                wave RAM is naively preserved (UNKNOWN). */
             for (uint16_t x = 0xFF10; x <= 0xFF25; x++) apuWrite(x, 0);
-            for (int i = 0; i < 4; i++) { g.ch[i].on = 0; g.ch[i].len = 0; g.ch[i].lenEn = 0; }
+            /* What internal state survives All Sounds OFF is not
+               stated (GBEmu kept vol/timers/dutyPos/pos/sample/
+               lfsr/shadow). Naive literal form of "all mode
+               registers reset": clear every channel's derived
+               state. Wave RAM preservation above stays UNKNOWN. */
+            memset(g.ch, 0, sizeof g.ch);
         }
         if (p && !g.power) {
             /* Sequencer origin and duty phase on power-on are
                UNKNOWN (manual silent); 0 is the naive placeholder. */
             g.fsStep = 0; g.waveFetchOff = 0;
-            for (int i = 0; i < 4; i++) { g.ch[i].dutyPos = 0; g.ch[i].pendDuty = g.ch[i].duty; }
-            /* Dead borrowed-model fields (CH4 counter / trigger-delay
-               phase) are cleared for state hygiene only; nothing reads
-               them in this branch. Layout is kept for save states. */
-            g.ch4Counter = 0; g.ch4CountDown = 0; g.ch4Align = 0;
-            g.ch4DmgDelay = 0; g.ch4BgActive = 0; g.ch4CntActive = 0;
-            g.ch4DidStep = 0; g.ch4StartedDacDis = 0;
-            g.apuOnCyc = g.cycles;
-            g.chSupp = 0; /* dead field, kept zero */
+            for (int i = 0; i < 4; i++) g.ch[i].dutyPos = 0;
         }
         g.power = p;
         return;
@@ -2263,7 +2321,9 @@ static void apuWrite(uint16_t a, uint8_t v) {
         break;
     case 0xFF11: case 0xFF16:
         c = &g.ch[a == 0xFF11 ? 0 : 1];
-        c->duty = v >> 6; c->pendDuty = v >> 6; /* no-magic: pendDuty latch removed, duty applies at once */ c->len = 64 - (v & 63);
+        /* Duty and length data apply at once (immediacy UNKNOWN;
+           pendDuty is a dead layout field). */
+        c->duty = v >> 6; c->len = 64 - (v & 63);
         break;
     case 0xFF12: case 0xFF17: case 0xFF21:
         c = &g.ch[a == 0xFF12 ? 0 : a == 0xFF17 ? 1 : 3];
@@ -2271,10 +2331,7 @@ static void apuWrite(uint16_t a, uint8_t v) {
            DOWN, initialization not required. Pace is irrelevant
            in the manual wording. */
         c->dac = !((v & 0xF0) == 0 && !(v & 8));
-        if (!c->dac) {
-            c->on = 0;
-            if (a == 0xFF21) { g.ch4CntActive = 0; g.ch4BgActive = 0; } /* dead fields */
-        }
+        if (!c->dac) c->on = 0;
         /* No envelope cache update on NRx2 write (see above);
            new direction/pace take effect at the next trigger. */
         (void)oldv;
@@ -2289,6 +2346,12 @@ static void apuWrite(uint16_t a, uint8_t v) {
         c->freq = (c->freq & 0xFF) | ((v & 7) << 8);
         lengthEnableWrite(c, v, 64 - (g.aregs[i == 0 ? 1 : 6] & 63));
         if (v & 0x80) {
+            /* Trigger with DAC off still reloads timer/envelope/
+               sweep below (only `on` stays 0): unstated, UNKNOWN,
+               GBEmu-inherited form kept and marked. Same for
+               sounds 3/4. Frequency-data writes likewise keep the
+               timer residual and bite at the next reload only
+               (immediacy UNKNOWN). */
             c->on = c->dac;
             /* Manual f = 4194304/(8*(2048-X)) Hz over 8 duty
                steps, i.e. (2048-X)*4 T per step (arithmetic).
@@ -2386,6 +2449,18 @@ static uint8_t apuRead(uint16_t a) {
    modelled as hardware: apuTick uses a naive host mapping only.
    The former wiki-derived DAC map and HPF coefficients are removed. */
 
+/* Evaluation quantization (GBEmu-inherited skeleton, UNKNOWN):
+   apuTick runs once per M-cycle in tickPre, advancing the whole
+   rt (4 T normal, 2 T double-speed) at once, before the bus
+   access of that M-cycle lands; a register write therefore takes
+   effect from the next M-cycle's quantum. Inside, the order is
+   sequencer, CH1/2, CH3, CH4, then the output sample is taken
+   from the end-of-quantum state and held for the whole quantum
+   (boxcar-averaged into the host sample). Timer reloads carry
+   the residual (timer += period), preserving phase across
+   frequency changes. No primary source states the quantum, the
+   order, the sampling point or the write-landing phase; this is
+   a naive placeholder, not a hardware phase claim. */
 static void apuTick(void) {
     float l = 0, rr = 0;
     if (g.power) {
@@ -2405,7 +2480,6 @@ static void apuTick(void) {
             c->timer -= rt;
             while (c->timer <= 0) {
                 c->timer += (2048 - c->freq) * 4;
-                c->duty = c->pendDuty; /* pendDuty==duty: duty writes apply at once (timing unresolved) */
                 c->dutyPos = (c->dutyPos + 1) & 7;
             }
         }
@@ -2441,10 +2515,8 @@ static void apuTick(void) {
             }
             /* Naive host mapping only (analog stage unknown):
                digital 0..15 to 0..1 when the DAC is on, else 0.
-               popReduction is a host option scaling the same
-               waveform; neither is a hardware claim. */
-            if (popReduction) out[i] = d / 7.5f;
-            else out[i] = c->dac ? (d / 15.0f) : 0.0f;
+               Not a hardware claim. */
+            out[i] = c->dac ? (d / 15.0f) : 0.0f;
         }
         uint8_t nr51 = g.aregs[0x15], nr50 = g.aregs[0x14];
         for (int i = 0; i < 4; i++) {
@@ -2462,6 +2534,11 @@ static void apuTick(void) {
     g.sampleAcc += rt * sampleRate;
     if (g.sampleAcc >= 4194304) {
         g.sampleAcc -= 4194304;
+        /* Host sample generation only: boxcar average over the
+           M-cycles since the last emitted sample, /4 and *24000
+           below are GBEmu-inherited host gain/headroom choices,
+           the 8000..192000 rate range and the drop-on-full
+           buffer likewise; none is a hardware quantity. */
         float L = g.accL / g.accN / 4.0f, R = g.accR / g.accN / 4.0f;
         g.accL = g.accR = 0; g.accN = 0;
         /* No high-pass filter: its coefficients and the all-DAC-off
@@ -2601,18 +2678,12 @@ static uint8_t ioRead(uint16_t a) {
         }
     }
     /* DMG cartridge on CGB hardware (DMG-compatibility mode),
-       only reached when g.cgb==0. PPU registers above fall
-       through to $FF here (unimplemented in DMG mode, see the
-       ioRead header comment). The non-PPU entries below are
-       outside this pass and unchanged. */
-    if (cgbHwSel()) {
-        switch (a) {
-        case 0xFF72: return g.cgb72;
-        case 0xFF73: return g.cgb73;
-        case 0xFF75: return (uint8_t)((g.cgb75 & 0x70) | 0x8F);
-        /* $FF76/$FF77 PCM: not in manual ch.3; unimplemented (APU strict). */
-        }
-    }
+       only reached when g.cgb==0. $FF6C/$FF72-$FF75 are not in
+       the Programming Manual register tables in any mode, so
+       they are unimplemented here too (read $FF, writes
+       dropped); the former compatibility-mode storage path had
+       no primary source and contradicted
+       docs/PUPPY143-SRC-CPU.md. Fields are layout only. */
     if (a >= 0xFF10 && a < 0xFF40) return apuRead(a);
     return 0xFF;
 }
@@ -2654,7 +2725,15 @@ static void ioWrite(uint16_t a, uint8_t v) {
         if (!(g.sc & 0x80)) g.sb = v;
         return;
     case 0xFF02:
+        /* [C] GBEmu skeleton: a single M-cycle countdown stands
+           in for the 8-bit shift register. Writing SC with
+           bit 7 = 0 cancels the naive countdown (literal
+           transfer-flag form); the manual does not state a
+           cancel/restart rule, and re-writing $81 during a
+           transfer restarting the countdown is likewise
+           unknown, not a documented start condition. */
         g.sc = v;
+        if (!(v & 0x80)) g.serialTimer = 0;
         if ((v & 0x81) == 0x81) {
             if (g.cgb && (v & 2)) g.serialTimer = 32; /* [A] 256 kHz (512 double) divided out: 32 M-cycles/byte in both speeds */
             else g.serialTimer = 1024; /* [A] 8 kHz (16 double) = 128 M-cycles/bit x 8; [C] exact phase unknown, naive start at SC write */
@@ -2798,6 +2877,7 @@ static void ioWrite(uint16_t a, uint8_t v) {
                    The phase values themselves stay underived (N6). */
                 g.divc = hwDivc0(); g.IF = 0x00; /* [C] unknown handover IF/DIV */
                 hwPpuPhase(&g.ly, &g.dot, &g.mode);
+                g.statLine = 0; /* initial STAT line unknown, naive 0 */
                 g.statMode = g.mode; g.regMode = g.mode;
                 g.statModeDelay = 0; g.regModeDelay = 0;
                 updateLycCoinc();
@@ -2816,6 +2896,10 @@ static void ioWrite(uint16_t a, uint8_t v) {
         case 0xFF54: g.hdmaDst = (uint16_t)((g.hdmaDst & 0x1F00) | (v & 0xF0)); return;
         case 0xFF55:
             if (g.hdmaActive && !(v & 0x80)) { g.hdmaPendBlock = 1; return; } /* stops from next HBlank (manual) */
+            /* [C] Writing HDMA5 bit 7 = 1 while an HBlank DMA is
+               already active, or starting GDMA over an active
+               HBlank DMA, has no stated rule; the GBEmu form
+               (replace remain/active) is kept as unknown. */
             g.hdmaRemain = (v & 0x7F) + 1;
             g.hdmaPendBlock = 0;
             if (v & 0x80) {
@@ -2851,16 +2935,10 @@ static void ioWrite(uint16_t a, uint8_t v) {
         case 0xFF70: g.svbk = v & 7; return;
         }
     }
-    /* DMG cartridge on CGB hardware, only when g.cgb==0: CGB PPU
-       register writes are dropped (unimplemented in DMG mode).
-       The non-PPU entries below are outside this pass. */
-    if (cgbHwSel()) {
-        switch (a) {
-        case 0xFF72: g.cgb72 = v; return;
-        case 0xFF73: g.cgb73 = v; return;
-        case 0xFF75: g.cgb75 = v; return;
-        }
-    }
+    /* DMG cartridge on CGB hardware, only when g.cgb==0: CGB
+       register writes are dropped (unimplemented in DMG mode),
+       and $FF6C/$FF72-$FF75 writes are dropped in every mode
+       (not in the manual register tables). */
     if (a >= 0xFF10 && a < 0xFF40) apuWrite(a, v);
 }
 
@@ -2903,7 +2981,8 @@ static uint8_t rawRead(uint16_t a) {
         }
         return cartRamRead(a);
     }
-    if (a < 0xFE00) return g.wram[wramIdx(a)];
+    if (a < 0xE000) return g.wram[wramIdx(a)];
+    if (a < 0xFE00) return 0xFF; /* [C] $E000-$FDFF: manual memory map says use prohibited; the GBEmu echo-RAM mirror had no primary source, so unimplemented (read $FF) */
     if (a < 0xFEA0) return g.oam[a - 0xFE00];
     if (a < 0xFF00) return 0; /* [C] $FEA0-$FEFF: manual memory map assigns no read value; naive 0, unknown */
     if (a < 0xFF80) return ioRead(a);
@@ -2923,7 +3002,8 @@ static uint8_t busRead(uint16_t a) {
     if (a < 0x8000) return rom[g.hi + (a - 0x4000)];
     if (a < 0xA000) return g.vram[(g.vbk << 13) | (a & 0x1FFF)];
     if (a < 0xC000) return cartRamRead(a);
-    if (a < 0xFE00) return g.wram[wramIdx(a)];
+    if (a < 0xE000) return g.wram[wramIdx(a)];
+    if (a < 0xFE00) return 0xFF; /* [C] $E000-$FDFF: manual memory map says use prohibited; the GBEmu echo-RAM mirror had no primary source, so unimplemented (read $FF) */
     if (a < 0xFEA0) return g.oam[a - 0xFE00];
     if (a < 0xFF00) return 0;
     if (a < 0xFF80) return ioRead(a);
@@ -2935,12 +3015,13 @@ static void busWrite(uint16_t a, uint8_t v) {
     if (a < 0x8000) { cartWrite(a, v); return; }
     if (a < 0xA000) { g.vram[(g.vbk << 13) | (a & 0x1FFF)] = v; return; }
     if (a < 0xC000) { cartRamWrite(a, v); return; }
-    if (a < 0xFE00) { g.wram[wramIdx(a)] = v; return; }
+    if (a < 0xE000) { g.wram[wramIdx(a)] = v; return; }
+    if (a < 0xFE00) return; /* $E000-$FDFF unimplemented, see busRead */
     if (a < 0xFEA0) { g.oam[a - 0xFE00] = v; return; }
     if (a < 0xFF00) return;
     if (a < 0xFF80) { ioWrite(a, v); return; }
     if (a < 0xFFFF) { g.hram[a - 0xFF80] = v; return; }
-    g.IE = v;
+    g.IE = v & 0x1F; /* [A] manual sec.2.4.4 defines IE bits 0-4 only; upper-bit storage/readback is [C] unknown, naive mask (GBEmu stored the full byte) */
 }
 
 static void tickCore(void);
@@ -2975,7 +3056,12 @@ static void tickCorePre(void) {
        M-cycle; ends with the 160th byte. [A] Documented source:
        DMG $8000-$DFFF, CGB $0000-$DFFF. Outside that range the
        transfer is unimplemented and copies $FF [C] (value
-       unknown, not a documented open-bus read). */
+       unknown, not a documented open-bus read). The copy runs
+       in tickPre, before the CPU access of the same M-cycle,
+       and the source is read through busRead: ordering within
+       the M-cycle and any cartridge-read side effect of a DMA
+       source read are [C] unknown GBEmu skeleton. The same
+       applies to hdmaBlock's instant 16-byte busRead copy. */
     if (g.dmaActive) {
         if (g.dmaIdx < 0) g.dmaIdx = 0; /* old save states only */
         if (g.dmaIdx >= 160) { g.dmaActive = 0; }
@@ -3056,16 +3142,21 @@ static uint8_t rd(uint16_t a) {
     tickPost();
     return v;
 }
-/* PPU register writes ($FF40-$FF4B except LY/DMA) land at dot 0
-   of the write M-cycle, uniformly in DMG/CGB mode and both CPU
-   speeds. No primary source gives per-register landing dots,
+/* PPU register writes ($FF40-$FF4B except LY/DMA, plus VBK
+   $FF4F and palette $FF68-$FF6B) land at dot 0 of the write
+   M-cycle, uniformly in DMG/CGB mode and both CPU speeds.
+   No primary source gives per-register landing dots,
    model-specific delays or intermediate values; the CPU/PPU
    strobe phase inside the M-cycle is unknown and dot 0 is the
-   naive placeholder. */
+   naive placeholder. Reads take the generic split-strobe path
+   (2 dots, read, 2 dots), so read/write phase asymmetry is
+   inherited strobe structure, unknown. HDMA $FF51-$FF55 and
+   DMA $FF46 writes also take the generic path (unknown). */
 static void ppuDots(int *done, int upto) { for (; *done < upto; (*done)++) ppuDot(); }
 static void wr(uint16_t a, uint8_t v) {
     if (dbgWpCount) dbgWpCheck(a, 2);
-    if ((g.lcdc & 0x80) && a >= 0xFF40 && a <= 0xFF4B && a != 0xFF44 && a != 0xFF46) {
+    if ((g.lcdc & 0x80) && ((a >= 0xFF40 && a <= 0xFF4B && a != 0xFF44 && a != 0xFF46) ||
+                            a == 0xFF4F || (a >= 0xFF68 && a <= 0xFF6B))) {
         int done = 0;
         tickCore();
         ioWrite(a, v); /* landing dot 0, all PPU registers */
@@ -3241,7 +3332,10 @@ static void cbOp(void) {
 #define STOP_PAUSE_DOTS_TO_DOUBLE 65536  /* approx 16 ms [C] */
 #define STOP_PAUSE_DOTS_TO_NORMAL 131072 /* approx 32 ms [C] */
 
-/* A selected joypad line (P10-P13) is low: its group is selected in
+/* [C] Selection interpretation unknown: the manual states a LOW
+   signal to P10-P13 cancels STOP; whether an unselected group
+   can assert that line is not stated. Naive selected-group form.
+   A selected joypad line (P10-P13) is low: its group is selected in
    P1 (joypSel bit 0 = selected) and a button of that group is pressed
    (g.keys). Same condition joypRead() uses for the low nibble. */
 static int stopJoyLow(void) {
@@ -3377,7 +3471,7 @@ static void exec(uint8_t op) {
     case 0xC9: g.pc = pop(); tick(); return;
     case 0xD9: g.pc = pop(); tick(); g.ime = 1; return; /* [A] Manual sec.2.4.4: RETI automatically sets IME; exact cycle [C] */
     case 0xC1: case 0xD1: case 0xE1: setRR((op >> 4) & 3, pop()); return;
-    case 0xF1: { uint16_t v = pop(); g.a = (uint8_t)(v >> 8); g.f = (uint8_t)(v & 0xF0); return; }
+    case 0xF1: { uint16_t v = pop(); g.a = (uint8_t)(v >> 8); g.f = (uint8_t)(v & 0xF0); return; } /* [C] F low-nibble mask: manual defines flag bits 7-4; whether bits 3-0 exist/read back via PUSH AF is unknown, GBEmu mask kept as marker */
     case 0xC5: case 0xD5: case 0xE5: tick(); push(getRR((op >> 4) & 3)); return;
     case 0xF5: tick(); push((uint16_t)((g.a << 8) | g.f)); return;
     case 0xC2: case 0xCA: case 0xD2: case 0xDA: {
@@ -3475,6 +3569,9 @@ static void step(void) {
         }
         else { tick(); return; }
     }
+    /* [C] Step order (STOP, HALT, HDMA stall, dispatch, fetch)
+       is GBEmu skeleton: interrupt acceptance deferred across
+       an HDMA stall and same-step HALT wake are unknown. */
     if (g.hdmaStall > 0) { g.hdmaStall--; tick(); return; }
     if (g.ime && (g.IE & g.IF & 0x1F)) { dispatch(); return; }
     /* [C] HALT wake latency and the exact interrupt-accept point
@@ -3487,6 +3584,10 @@ static void step(void) {
 }
 
 /* ------------------------------------------------------------------ API */
+/* Host design: a state file is tied to its ROM only by an FNV hash of
+   the 28 header bytes $0134-$014F. Two different ROMs sharing that
+   header are not distinguished; this is a file-format guard, not a
+   cartridge identity proof. */
 static uint32_t romCheck(void) {
     uint32_t h = 2166136261u;
     for (int i = 0x134; i < 0x150; i++) { h ^= rom[i]; h *= 16777619u; }
@@ -3911,7 +4012,14 @@ static void bootLogoVramMusashiCgb(const uint8_t *tiles) {
 }
 
 static void bootLogoVram(void) {
-    /* VRAM as the DMG boot ROM leaves it: logo tiles from the header, the (R) tile, logo map */
+    /* [C] GBEmu skeleton, UNKNOWN: exact VRAM logo tiles, (R)
+       tile bytes and tilemap positions left at user-program
+       start are not stated in the Programming Manual (ch.5
+       covers the monitor ROM / logo check, not this VRAM
+       layout). Kept only as the built-in animation's handover
+       marker; not a primary-source handover claim and not
+       counted as proof. Falsification: handover VRAM dump
+       from physical hardware. */
     uint16_t hl = 0x0010;
     for (int i = 0x104; i < 0x134; i++) {
         uint8_t c = rom[i];
@@ -3958,7 +4066,15 @@ static void hwPpuPhase(uint8_t *ly, int *dot, int *mode) {
 }
 
 EXPORT void emu_reset(void) {
-    /* keep cartridge RAM and RTC across reset */
+    /* GBEmu skeleton (host design, not a hardware-reset claim):
+       memset(&g,0) is the naive power-on state, cartridge RAM
+       and RTC survive a reset, g.cycles restarts at 0, and
+       static globals (bootAnim, hardware selection, link,
+       debugger tables) survive; cartInit re-derives the mapper
+       and clears the RAM gate and bank registers. Which of these
+       a physical reset/power cycle preserves is [C] unknown.
+       Keeping RAM/RTC is a data-protection choice for the host
+       reset button, not a primary-recorded cartridge reset rule. */
     static uint8_t keepRam[0x20000];
     uint8_t keepRtc[5]; int64_t keepTime = g.rtcTime; int keepSub = g.rtcSub;
     memcpy(keepRam, g.ram, sizeof keepRam);
@@ -4028,10 +4144,12 @@ EXPORT void emu_reset(void) {
     g.lycCoinc = 4; /* LY=0 == LYC=0 at reset */
     g.dmaReg = 0x00;
     g.sc = 0x00; /* [A] manual startup table SC=0 (CPU strict) */
-    g.power = 1;
-    g.chSupp = 0; /* dead field, kept zero */
-    for (int i = 0; i < 16; i++) g.wave[i] = 0;
-    for (int i = 0; i < 4; i++) g.ch[i].lfsr = 0x7FFF;
+    /* APU initial state is not stated in manual ch.3: UNKNOWN.
+       Naive form: all registers 0, All Sounds OFF, wave RAM 0
+       (memset above). GBEmu started powered with an init table;
+       that is removed. The built-in boot sequence, when it runs,
+       writes NR52 itself. */
+    g.power = 0;
     g.frameTarget = 0;
     apos = 0;
     /* power-on boot sequence (fix25, 0.8.7.2: the animation runs for
@@ -4086,6 +4204,12 @@ EXPORT void emu_reset(void) {
     }
 }
 
+/* [C] GBEmu skeleton outside the Puppy proof scope: executing a
+   user-supplied boot ROM dump is not an implementation basis
+   and its handover state is whatever that code does; Puppy's
+   primary-source claims cover only the bootMode 0/2 paths.
+   The overlay ranges ($0000-$00FF, CGB $0200-$08FF) and the
+   $FF50 unmap are likewise unproven here. */
 EXPORT int emu_load_bootrom(const uint8_t *data, uint32_t size) {
     if (!data) return 0;
     if (size == 0x100) { memcpy(dmgBoot, data, 0x100); haveDmgBoot = 1; return 1; }
@@ -4093,6 +4217,15 @@ EXPORT int emu_load_bootrom(const uint8_t *data, uint32_t size) {
     return 0;
 }
 
+/* Host boundary (GBEmu skeleton, retained): the ROM image is a file,
+   not a physical cartridge. The core derives the bank count from the
+   file length rounded up to a 16 KiB bank (minimum 32 KiB, zero
+   padding, 8 MiB buffer cap) and does not use the header ROM-size
+   code $0148 (Appendix 3 sec.10.1 item 9 lists 00h-08h); a file whose
+   length disagrees with $0148 is neither rejected nor truncated to
+   the code. Fresh cartridge RAM and RTC counters start at zero:
+   the manual does not state power-on RAM contents, so zero is an
+   unknown-value host initial state, not a hardware claim. */
 EXPORT int emu_load_rom(const uint8_t *data, uint32_t size) {
     if (!data || size < 0x150 || size > sizeof rom) return 0;
     memset(rom, 0, sizeof rom);
@@ -4316,7 +4449,15 @@ EXPORT int emu_audio_read(int16_t *out, int maxFrames) {
     return n;
 }
 
-/* battery RAM (+48-byte RTC trailer, BGB/VBA-M compatible; TAMA5 uses an
+/* Host save format (GBEmu skeleton, retained): .sav is the raw
+   cartridge RAM bytes with no header or checksum; MBC2's 512x4-bit
+   RAM is stored one nibble per byte (low nibble). Only battery types
+   have a save size; non-battery RAM is session-only. A short .sav
+   loads partially (the rest stays zero) and extra bytes beyond the
+   RAM size are ignored except for the RTC trailer below. The
+   48-byte RTC trailer itself is a HOLD exception: borrowed
+   compatibility format, unchanged here, not primary-backed.
+   battery RAM (+48-byte RTC trailer, BGB/VBA-M compatible; TAMA5 uses an
    80-byte trailer instead: 4 RTC pages x 16 nibbles + 8-byte rtcTime +
    8 bytes of RTC control state (disabled flag + T-cycle accumulator);
    HuC3 uses a 264-byte trailer: 256 RTC nibbles + 8-byte rtcTime) */
@@ -4428,6 +4569,14 @@ EXPORT int emu_sram_dirty(void) { int d = sramDirty; sramDirty = 0; return d; }
 
 EXPORT uint32_t emu_state_size(void) { return (uint32_t)sizeof(GB); }
 
+/* Host format (GBEmu skeleton, retained): a state file is the raw GB
+   struct (magic/version/size/romCheck header inside it), converted
+   on load for the two known older sizes and refused otherwise. SGB
+   state (palettes, attributes, border, system palettes, ATF, MLT)
+   lives outside g and is NOT in the state file: loading a state does
+   not restore it, so it keeps whatever the current session holds.
+   That incompleteness is a recorded host-format limitation, not a
+   hardware claim. */
 EXPORT int emu_state_save(uint8_t *buf, uint32_t max) {
     if (!buf || !romLoaded || max < sizeof(GB)) return 0;
     /* Record the capture moment, so a later state load counts only the
@@ -4476,8 +4625,7 @@ static int convertOldState(const uint8_t *buf, uint32_t size, GB *out) {
     out->size = (uint32_t)sizeof(GB);
     if (size == 274840) {
         /* Fields carved from reserved[] after v0.8.8: the old bytes are
-           reserved zeros. apuOnCyc is unknown for an old state; using
-           the saved cycle count keeps the trigger-delay phase sane. */
+           reserved zeros. apuOnCyc is a dead layout field now. */
         out->apuOnCyc = out->cycles;
         out->stopMode = 0;
     }
@@ -4496,8 +4644,15 @@ EXPORT int emu_state_load(const uint8_t *buf, uint32_t size) {
     if (hdrRom != romCheck()) return 0;
     /* Puppy does not implement TAMA5/HuC1/HuC3. Refuse their old states
        instead of reactivating the unreachable borrowed/secondary code
-       through a saved g.mbc value; the file itself is not modified. */
+       through a saved g.mbc value; the file itself is not modified.
+       The saved mapper id itself is also checked, so a state carrying
+       g.mbc 8/9/10 cannot re-enter those paths under another header. */
     if (rom[0x147] == 0xFD || rom[0x147] == 0xFE || rom[0x147] == 0xFF) return 0;
+    {
+        int32_t savedMbc;
+        memcpy(&savedMbc, buf + offsetof(GB, mbc), sizeof savedMbc);
+        if (savedMbc == MBC_TAMA5 || savedMbc == MBC_HUC1 || savedMbc == MBC_HUC3) return 0;
+    }
     if (size == sizeof(GB)) {
         memcpy(&g, buf, sizeof(GB));
     } else {
@@ -4535,6 +4690,10 @@ EXPORT int emu_state_load(const uint8_t *buf, uint32_t size) {
 }
 
 /* debug helpers (used by tests) */
+/* Host display only: reads up to 16 bytes from $0134. The manual
+   (Appendix 3 sec.10.1) allocates an 11-byte title plus a 4-byte game
+   code, so this 16-byte form is a host convenience, not the manual's
+   field layout. */
 EXPORT const char *emu_rom_title(void) {
     static char t[17];
     int i = 0;

@@ -68,6 +68,59 @@ LFSR機構全般、sweep再起動手順、env上限到達後の挙動、
 通過（既存の無関係な警告のみ）。sizeof(GB)・offsetof(mbc)は
 レイアウト不変のため不変。
 
+
+## GBEmu骨格確認（2026-12-16、APU班、Puppy66 `bb04b7b` 起点）
+
+GBEmu原典（`GBEmu/src/core/gb.c` APU 813–1083行）と現行を突き合わせ、
+厳密版再判定（上節）後も残っていた継承骨格を処理した。根拠の格付けは
+上節と同じ（公式マニュアルch.3のみ。Pan DocsはAudio Details含め根拠に
+しない）。測定は統括が行う（本節では未測定）。スコア低下可。
+
+素朴化／除去したもの:
+
+- 初期状態: `emu_reset` が `power=1`＋全ch `lfsr=$7FFF` で始まっていた
+  （GBEmu init表の名残で、上節N3「全レジスタ0・All Sounds OFF」と矛盾）。
+  電源OFF・全0へ。内蔵ブート列が走る場合は列自身がNR52を書く。
+- All Sounds OFF時の残存状態: vol・envTimer・timer・dutyPos・pos・
+  sample・lfsr・shadow等が残っていた（GBEmu形）。「全モードレジスタ
+  リセット」の素朴字面で全ch派生状態をクリア。波形RAM保持は不明のまま。
+- `pop_reduction` の `d/7.5` 写像（GBEmuのDAC写像の名残）を除去し、
+  素朴写像 `d/15`（DAC OFFで0）へ一本化。オプションは受理するが無効。
+  ホストUI側の表示は未変更（要判断）。
+- 死蔵の掃除: `pendDuty` の読み書き、`chOff`、電源ON時の死蔵フィールド
+  代入（ch4カウンタ系・apuOnCyc・chSupp）を除去。`sweepEn`・`negUsed`・
+  `capL/capR`・`apuOnCyc` はレイアウト保持の死蔵と明記し、apuOnCycの
+  旧モデル主張コメントと冒頭の「DIV bit 12」記述を訂正。
+
+不明明記を追加した継承骨格（形は保持）:
+
+- 評価量子化: apuTickはMサイクルに1回、tickPreでrt（通常4T／倍速2T）を
+  一括前進し、そのMサイクルのバスアクセス着地前。書き込みは次Mサイクルの
+  量子から効く。内部順序はsequencer→CH1/2→CH3→CH4→量子末状態で
+  出力サンプル。タイマ再装填は残量繰越（位相保持）。量子・順序・
+  サンプル点・着地位相はいずれも一次資料になく不明。
+- チャンネルOFF中のタイマ進行: frameSeq系（length/envelope/sweep）は
+  電源ON中はON/OFF不問で進み、周波数タイマはON中のみ。連続モードの
+  length凍結、envelope上限到達後のタイマ循環も含め不明。
+- DAC OFF中のトリガでもタイマ・envelope・sweep内部は再装填される形、
+  周波数データ書き込みが残量保持で次再装填から効く形、duty・length
+  データの即時反映、All Sounds OFF中の波形RAM書き込み受理。不明。
+- ホスト側定数: boxcar平均・`/4`・`*24000`・クランプ・8000–192000Hz・
+  バッファ満杯時破棄はGBEmu継承のホスト設計値で、ハードウェア量ではない。
+
+マニュアルch.3で裏付けられる骨格は上節の表のとおり（4音・ON/OFF・
+初期化フラグ再起動、sweep式とoverflow停止、duty比率、長さ・envelope・
+sweepの率、CH3波形RAMとNR32シフト、CH4分周表、NR50/51/52）。
+Chan構造体の分解（on/dac/len/lenEn/duty/timer/freq/vol/shadow/pos/
+sample/lfsr/period等）はその意味論の実装分解であり、shadowは
+X(t)=X(t-1)±X(t-1)/2^n の X(t-1) として明記した。
+
+残る不明は上節「不明として残るもの」に上記量子化・OFF中進行・残存範囲を
+加えたもの。反証条件は公式資料の発見または実機物理観測。
+
+コンパイル確認: `cc -c -Wall -Wextra src/core/gb.c` 通過
+（既存の無関係な警告のみ）。レイアウト不変。
+
 ---
 
 # Puppy143 APU出所付与監査（2026-12-15）

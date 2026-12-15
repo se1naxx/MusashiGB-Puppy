@@ -635,7 +635,7 @@ func buildMenu() uintptr {
 	addItem(emu, idTiltCalib, L("傾きの校正..."))
 	addSep(emu)
 	addItem(emu, idMute, L("ミュート\tM"))
-	addItem(emu, idPopReduce, L("ポップノイズ軽減（音の切り替え時のプチッを消す）"))
+	addItem(emu, idPopReduce, L("ポップノイズ軽減（Puppyでは無効）"))
 	addItem(emu, idVolDialog, L("音量..."))
 	addSub(bar, emu, L("エミュレーション(&E)"))
 
@@ -1840,9 +1840,9 @@ func command(id int) {
 		app.cfg.PopReduction = !app.cfg.PopReduction
 		applyPalette()
 		if app.cfg.PopReduction {
-			showOSD(L("ポップノイズ軽減: オン"))
+			showOSD(L("ポップノイズ軽減: オン（Puppyでは無効）"))
 		} else {
-			showOSD(L("ポップノイズ軽減: オフ（実機どおり）"))
+			showOSD(L("ポップノイズ軽減: オフ"))
 		}
 	case id == idColorCorr:
 		app.cfg.ColorCorrection = !app.cfg.ColorCorrection

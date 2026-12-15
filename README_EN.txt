@@ -88,11 +88,11 @@ CONTROLS (defaults, change them in Emulation > Key bindings...)
 FEATURES
   - Game Boy and Game Boy Color (colour-compatible black cartridges can also be played
     in monochrome: Emulation > Play colour-compatible cartridges in monochrome)
-  - Cartridges: ROM only, MBC1, MBC1M (multi-game collections), MBC2, MBC3 (with clock), MBC30 (Pokemon Crystal JP, 64 KB RAM), MBC5, TAMA5 (Tamagotchi, with clock), HuC1, HuC3 (with clock)
-  - Cartridge extensions: put a cart_*.dll in the plugins folder and cartridges of the type
-    it handles will run (for types the core does not handle, such as MBC7. MBC7 is not
-    built in; the separately distributed cart_mbc7.dll is required)
-    The clock on clock cartridges (MBC3 / MBC30 / TAMA5 / HuC3) runs on emulated time while you play
+  - Cartridges (Puppy66 supported boards, primary-source-backed scope): ROM-only, MBC1, MBC2, MBC3 (with RTC), MBC5 (rumble kept as a host feature)
+  - Not supported in Puppy66: TAMA5, HuC1, HuC3, MMM01, MBC1M, MBC30, MBC4, MBC6, MBC7. RAM size code $05 is absent from the official table consulted, so it is treated as unknown and no RAM is allocated
+  - Cartridge extensions (cart_*.dll in the plugins folder, e.g. MBC7) are outside the Puppy proof scope and are not part of the support claim above; TAMA5/HuC1/HuC3 are blocked even via extensions
+  - SGB: official-manual citation scope only (commands outside that scope are unimplemented)
+    The clock on MBC3 clock cartridges runs on emulated time while you play
     (sub-second behaviour as on hardware); the time the game was closed is added when it is loaded again
   - Infrared (the GBC infrared port $FF56): emulated as a light sensor only (R key = remote control light).
     In Chee Chai Alien, hold the R key and the light reaches the game
@@ -126,7 +126,7 @@ FEATURES
     in 0.8.5; dumping is plugin-only now. With no dumper plugin
     installed, the menu shows "No dumper plugin installed (put
     etc_Plug-in in place)"
-  - Clock cartridges (MBC3 / MBC30): the save dump also imports the clock
+  - Clock cartridges (MBC3): the save dump also imports the clock (dumper-side physical-cartridge handling is outside the Puppy proof scope; MBC30 is not supported by the Puppy66 core)
     (requires firmware that supports clock dumping)
   - Hardware selection (Emulation > Hardware): Auto / DMG0 / DMG / MGB / SGB / SGB2 / CGB,
     each with its own power-on state (also settable with hardware= in config.ini)

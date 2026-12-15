@@ -1,6 +1,6 @@
-# MusashiGB-Puppy64
+# MusashiGB-Puppy66
 
-> **MusashiGB-Puppy64（独立リポジトリ）**
+> **MusashiGB-Puppy66（独立リポジトリ）**
 >
 > 一次資料とクリーンルーム、Noマジックワードでの環境下で
 > GBエミュレータがかろうじて動くシステムです。
@@ -9,8 +9,8 @@
 > このリポジトリがPuppyの正本です。
 >
 > Shoot Out全264行の再測定（公式判定のheadless再現）は
-> **official 64/264、strict 61/261、PASS61/FAIL200/INFO3**でした。
-> 数字の64は、Pan Docsを実装根拠から外した厳密版の統合同時測定の実測値です（旧108から獲得2・喪失46）。Pan Docsはコミュニティ集約資料であり、一次資料として扱いません。詳しくは
+> **official 66/264、strict 63/261、PASS63/FAIL198/INFO3**でした。
+> 数字の66は、Pan Docsを実装根拠から外し、GBEmu継承骨格も一次資料で再判定した厳密版の統合同時測定の実測値です（旧64から獲得2・喪失0）。Pan Docsはコミュニティ集約資料であり、一次資料として扱いません。詳しくは
 > [docs/MUSASHIGB-PUPPY143.md](docs/MUSASHIGB-PUPPY143.md) と
 > 証明台帳 [docs/PUPPY143-PROOF-LEDGER.md](docs/PUPPY143-PROOF-LEDGER.md)
 > を参照してください。出所未記録部分へ一次資料を明記し、不明は不明明記または未実装にした後の数字です。
@@ -21,14 +21,14 @@
 > MusashiGB、etc_Plug-in、MusashiRipper、MusashiGB-Puppy、
 > CheapDumperJPです。
 >
-> Puppy64はCGB-D測定の成果物ではありません。ここで一旦区切ります。
+> Puppy66はCGB-D測定の成果物ではありません。ここで一旦区切ります。
 > CGB-Dは別に、0.8.9cの観測強化と精度向上、マジックワード調査に使います。
 >
-> **Puppy64の対応基盤カートリッジ**（一次資料で裏付けられた範囲）:
+> **Puppy66の対応基盤カートリッジ**（一次資料で裏付けられた範囲）:
 > ROM-only、MBC1、MBC2、MBC3（RTC含む）、MBC5（ランブルはホスト機能として保持）。
 > SGBは公式マニュアル引用範囲のみ。
 >
-> **Puppy64で未対応**: TAMA5、HuC1、HuC3、MMM01、MBC1M、MBC30、MBC4、MBC6、MBC7（プラグイン含めPuppy証明範囲外）。
+> **Puppy66で未対応**: TAMA5、HuC1、HuC3、MMM01、MBC1M、MBC30、MBC4、MBC6、MBC7（プラグイン含めPuppy証明範囲外）。
 > RAM容量コード$05は参照した公式資料の対応表にないため不明とし、PuppyではRAMを確保しない実装判断を取ります（$05の意味や実RAM容量が存在しないと証明されたわけではありません）。
 
 ## 関連プロジェクト
@@ -91,10 +91,11 @@ The copyright holder does not consent to, and does not authorize, using the cont
 ## 対応範囲
 
 - ゲームボーイ（白黒）とゲームボーイカラー：倍速モード、VRAM/WRAMバンク、HDMAなど
-- スーパーゲームボーイ：カラーパレット・ボーダー表示・マルチプレイ（コア側）。初代 SGB では通信プレイは使えません（リンクポートがないため）。SGB2 なら使えます
+- スーパーゲームボーイ：公式マニュアル引用範囲のみ（カラーパレット・ボーダー表示・マルチプレイのコア側）。引用範囲外のコマンド（SOUND等）は未実装です。初代 SGB では通信プレイは使えません（リンクポートがないため）。SGB2 なら使えます
 - 機種選択：自動 / DMG0 / DMG / MGB / SGB / SGB2 / CGB
-- カートリッジ：ROMのみ / MBC1 / MBC1M / MBC2 / MBC3（時計つき）/ MBC30 / MBC5 / TAMA5（時計つき）/ HuC1 / HuC3（時計つき）
-- カートリッジ拡張：`plugins` フォルダに `cart_*.dll` を置くと、その種類のカートリッジが動きます（MBC7などは別配布のプラグインが必要です）
+- カートリッジ（Puppy66対応基盤、一次資料で裏付けられた範囲）：ROM-only / MBC1 / MBC2 / MBC3（RTC含む）/ MBC5（ランブルはホスト機能として保持）
+- Puppy66で未対応：TAMA5 / HuC1 / HuC3 / MMM01 / MBC1M / MBC30 / MBC4 / MBC6 / MBC7。RAM容量コード$05は参照した公式資料の対応表にないため不明とし、RAMを確保しません
+- カートリッジ拡張：`plugins` フォルダの `cart_*.dll` 経由のマッパー（MBC7など）はPuppy証明範囲外で、上記の対応主張には含めません。TAMA5/HuC1/HuC3は拡張経由でも遮断します
 - 吸い出し機プラグイン：`dumper_*.dll` でカートリッジのROM・セーブを吸い出せます
 - 画面フィルター：内蔵5種＋プラグイン（`filter_*.dll`）
 
@@ -185,7 +186,9 @@ CPUテストには以下を含みます。
 
 600フレーム実行後の画像を参照画像と比較し、差分0/23040を確認しています。カラー補正を OFF にして測定しています（参照画像は補正なしのため）。専用のプローブ（`src/test/probe_cgb_acid2.c`）で測定しており、自前マニフェストには入っていません。
 
-### HuC1 専用テスト
+### HuC1 専用テスト（MusashiGB本体の記録。Puppy66ではHuC1未対応）
+
+以下はMusashiGB本体での検証記録であり、Puppy66の対応主張ではありません。Puppy66ではHuC1は未実装で、拡張経由でも遮断します。
 
 HuC1については、合成ROMと専用テストプログラムによる17項目の検証で17/17 checks passedを確認しています。
 
@@ -257,7 +260,7 @@ Mealybugとdmg-acid2の画像判定では、期待画像を `.shade` ファイ�
 2. テスト ROM が見つからないと「ROM not found」と出て、GATE は FAIL（終了コード 1）になります。
 3. 公開されている154/163（STD）・153/163（CGB）の結果は、ブートROMを使用しない条件での測定です。
 
-HuC1専用テストは外部ROMを必要とせず、`src/test/huc1_test.c` と `src/test/probe_huc1.c` を使用します。
+HuC1専用テスト（本体の記録、Puppy66では未対応）は外部ROMを必要とせず、`src/test/huc1_test.c` と `src/test/probe_huc1.c` を使用します。
 
 ## ダウンロード
 
