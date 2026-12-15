@@ -17,7 +17,7 @@
 > 全ソース証明済みという意味ではありません。
 >
 > これはMusashiGB本体の置き換えではありません。タグ、Releaseは
-> 作者の決定待ちです。関連プロジェクトでは、MusashiRipperの
+> 作者の決定待ちです。関連プロジェクトでは、etc_Plug-inの
 > 後ろにMusashiGB-Puppy64を置きます。
 >
 > Puppy64はCGB-D測定の成果物ではありません。ここで一旦区切ります。
@@ -29,6 +29,15 @@
 >
 > **Puppy64で未対応**: TAMA5、HuC1、HuC3、MMM01、MBC1M、MBC30、MBC4、MBC6、MBC7（プラグイン含めPuppy証明範囲外）。
 > RAM容量コード$05は参照した公式資料の対応表にないため不明とし、PuppyではRAMを確保しない実装判断を取ります（$05の意味や実RAM容量が存在しないと証明されたわけではありません）。
+
+## 関連プロジェクト
+
+配置順は次のとおりです。
+
+1. [MusashiGB](https://github.com/se1naxx/MusashiGB)
+2. [MusashiRipper](https://github.com/se1naxx/MusashiRipper)
+3. [etc_Plug-in](https://github.com/se1naxx/etc_Plug-in)
+4. [MusashiGB-Puppy](https://github.com/se1naxx/MusashiGB-Puppy)（このリポジトリ）
 
 **性格悪く、正確に。**
 *Honest to the hardware's quirks.*
