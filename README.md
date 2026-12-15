@@ -17,8 +17,9 @@
 > 全ソース証明済みという意味ではありません。
 >
 > これはMusashiGB本体の置き換えではありません。タグ、Releaseは
-> 作者の決定待ちです。関連プロジェクトでは、etc_Plug-inの
-> 後ろにMusashiGB-Puppy64を置きます。
+> 作者の決定待ちです。関連プロジェクトの配置順は、
+> MusashiGB、etc_Plug-in、MusashiRipper、MusashiGB-Puppy、
+> CheapDumperJPです。
 >
 > Puppy64はCGB-D測定の成果物ではありません。ここで一旦区切ります。
 > CGB-Dは別に、0.8.9cの観測強化と精度向上、マジックワード調査に使います。
@@ -35,9 +36,10 @@
 配置順は次のとおりです。
 
 1. [MusashiGB](https://github.com/se1naxx/MusashiGB)
-2. [MusashiRipper](https://github.com/se1naxx/MusashiRipper)
-3. [etc_Plug-in](https://github.com/se1naxx/etc_Plug-in)
+2. [etc_Plug-in](https://github.com/se1naxx/etc_Plug-in)
+3. [MusashiRipper](https://github.com/se1naxx/MusashiRipper)
 4. [MusashiGB-Puppy](https://github.com/se1naxx/MusashiGB-Puppy)（このリポジトリ）
+5. CheapDumperJP
 
 **性格悪く、正確に。**
 *Honest to the hardware's quirks.*
