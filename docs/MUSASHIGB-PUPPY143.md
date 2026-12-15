@@ -1,6 +1,7 @@
 # MusashiGB-Puppy64
 
-MusashiGB-Puppy64は、mainとは別に置く調査用ブランチです。
+MusashiGB-Puppy64は、MusashiGB本体とは別の独立リポジトリです。
+このリポジトリがPuppyの正本です。
 一次資料とクリーンルーム、Noマジックワードでの環境下で
 GBエミュレータがかろうじて動くシステムとして置きます。
 一次資料とクリーンルームでの測定のみでGBエミュレータの動く
@@ -15,7 +16,7 @@ CGB-Dは別に、0.8.9cの観測強化と精度向上、
 
 ## 64/264という数字
 
-このブランチの測定値は、公式判定のheadless再現で
+このリポジトリの測定値は、公式判定のheadless再現で
 **official 64/264、strict 61/261、PASS61/FAIL200/INFO3**です。
 公式ハーネス自体ではありません。
 
@@ -92,12 +93,12 @@ Shoot Outの答え合わせではなく、機構理解の測定として扱い�
 CGB-D単体ではDMGとの差は決まらないため、
 結果をShoot Outの行へ直接変換しません。
 
-このブランチはmainへマージする前提ではありません。
-採用、マージ、タグ、Releaseはリコの決定待ちです。
+PuppyはMusashiGB本体へマージする前提ではありません。
+タグ、Releaseはリコの決定待ちです。
 
 ## 関連プロジェクト
 
 - MusashiGB（main）
 - MusashiRipper
-- MusashiGB-Puppy64（このブランチ）
+- MusashiGB-Puppy64（このリポジトリ）
 

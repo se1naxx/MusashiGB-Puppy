@@ -6,7 +6,7 @@ package main
 // windows, so their keys never reach the main wndProc — the child
 // window's procedure swallows them. Enter was fixed the same way in
 // fix30, Ctrl+O in fix36, PageUp/PageDown in fix33, but Backspace
-// (SELECT) and the other game keys were still swallowed: おそがみ's
+// (SELECT) and the other game keys were still swallowed: a user
 // report (2026-12-08) was Backspace doing nothing after clicking
 // the ROM list, although config.ini keys= was correct
 // (27,25,26,28,5a,58,8,d — Select is 0x08 Backspace).

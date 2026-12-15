@@ -2162,7 +2162,7 @@ func run() {
 			// keys never reach the main wndProc. Enter got this
 			// treatment in fix30 and Ctrl+O in fix36, but
 			// Backspace-as-SELECT (and the arrows, X, Z) were still
-			// swallowed: おそがみ's report (2026-12-08) was
+			// swallowed: a user report (2026-12-08) was
 			// Backspace doing nothing after clicking the ROM list,
 			// although config.ini keys= was correct. The matching
 			// keyup is forwarded too, or a held key would stick.

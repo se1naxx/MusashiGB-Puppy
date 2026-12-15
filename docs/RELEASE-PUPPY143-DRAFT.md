@@ -5,7 +5,8 @@ GBエミュレータがかろうじて動くシステムとして、
 MusashiGB-Puppy64を置きます。
 
 一次資料とクリーンルームでの測定のみでGBエミュレータの動く
-最低ラインシステムです。mainの置き換えではありません。
+最低ラインシステムです。MusashiGB本体の置き換えではありません。
+このリポジトリがPuppyの正本です。
 
 Shoot Out全264行の再測定（公式判定のheadless再現）は
 official 64/264、strict 61/261、PASS61/FAIL200/INFO3でした。
@@ -43,5 +44,5 @@ Windows UIは未確認です。
 
 - MusashiGB（main）
 - MusashiRipper
-- MusashiGB-Puppy64（このブランチ）
+- MusashiGB-Puppy64（このリポジトリ）
 
