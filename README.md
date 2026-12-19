@@ -1,11 +1,13 @@
 # MusashiGB-Puppy66
 
+English below.
+
 > **MusashiGB-Puppy66（独立リポジトリ）**
 >
-> 一次資料とクリーンルーム、Noマジックワードでの環境下で
-> GBエミュレータがかろうじて動くシステムです。
-> 一次資料とクリーンルームでの測定のみでGBエミュレータの動く
-> 最低ラインシステムとして、MusashiGB本体とは別の独立リポジトリに置きます。
+> 一次資料だけを根拠に、クリーンルームで作った実験版です。
+> 根拠のない定数（マジックワード）は使いません。
+> どこまで動くかを見極めるための最低ラインとして、
+> MusashiGB本体とは別の独立リポジトリに置きます。
 > このリポジトリがPuppyの正本です。
 >
 > Shoot Out全264行の再測定（公式判定のheadless再現）は
@@ -325,3 +327,13 @@ If you'd like to give something back, please consider supporting children fighti
 • 🎗️ St. Jude Children's Research Hospital — https://www.stjude.org/give.html
 
 Donating is completely optional, and every feature of MusashiGB is free. Donations go directly to St. Jude through their official page; the MusashiGB developers never receive any money. MusashiGB is an independent project and is not affiliated with St. Jude.
+
+---
+
+# MusashiGB-Puppy66 (English)
+
+An experimental build made in a clean room, using only primary sources.
+No magic constants without a stated reason. It marks the minimum line
+of what can run on primary-source evidence alone, kept in its own
+repository apart from MusashiGB itself. The 66 in the name is the
+measured Shoot Out result (official 66/264), not a release version.
