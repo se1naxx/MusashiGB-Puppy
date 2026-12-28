@@ -102,8 +102,10 @@ int __stdcall _DllMainCRTStartup(void *h, unsigned r, void *p) { (void)h; (void)
    The split below is therefore a naive structural placeholder,
    explicitly UNKNOWN as hardware timing, chosen only so the
    manual's mode sequence (2 search OAM, 3 transfer, 0 HBlank,
-   1 VBlank) and basic drawing run:
-   - mode 2 lasts 40 dots (one dot per OAM entry searched);
+   1 VBlank) and basic drawing run, except for the mode 2
+   boundary position, which was fitted to a physical observation
+   on 2026-12-28 (see MODE2_DOTS below):
+   - mode 2 lasts MODE2_DOTS dots in this core's structure;
    - the BG/window fetcher is this core's own structure: three
      VRAM reads per tile (map, low, high), one dot each, push
      into an 8-pixel FIFO; no dummy fetch, no 12-dot priming;
@@ -115,7 +117,26 @@ int __stdcall _DllMainCRTStartup(void *h, unsigned r, void *p) { (void)h; (void)
    with OBJ use; the amounts here are not derived values.
    PPU register writes land at dot 0 of the write M-cycle,
    uniformly; the CPU/PPU strobe phase is unknown. */
-#define MODE2_DOTS 40
+/* [A] Physical observation 2026-12-28, one DMG and one CGB-D
+   (the owner's units, that condition only; not generalised):
+   a probe ROM (mode2probe-v4, LY=60, normal speed, five
+   OBJ/SCX/window conditions, predictions and falsification
+   conditions fixed before measuring) showed first VRAM-write
+   rejection at delay 13 units (1 unit = 4T) from the STAT
+   mode-2 interrupt and 12 units from the LYC interrupt,
+   checksum 0B72, timeouts 0, reproduced twice per unit.
+   MODE2_DOTS 88 is the value that reproduces the STAT-anchor
+   relative boundary (13 units) in this core's structure; it
+   is NOT a claim that hardware mode 2 lasts 88 dots. The
+   observable is a relative distance including interrupt
+   landing, so the absolute mode-2 length, the notification
+   landing dot and the VRAM-block start dot remain unseparated
+   (UNKNOWN). No guarantee for other lines, line 0 / LY=153,
+   LCD re-enable, or double speed: none was measured. The
+   LYC anchor being 1 unit shorter is modelled at updateStat
+   (LYC_IRQ_DELAY_DOTS), same observation, same limits. */
+#define MODE2_DOTS 88
+#define LYC_IRQ_DELAY_DOTS 4
 #define SPR_FETCH_DOTS 2
 /* Puppy strict APU provenance (2026-12-16): Pan Docs (Audio, Audio
    Registers, Hardware Registers, Power-Up Sequence included) is NOT
@@ -1793,7 +1814,24 @@ static void ioWrite(uint16_t a, uint8_t v);
    (mode/statMode/regMode, lycCoinc vs LY==LYC, dead fetcher
    fields) are state-layout residue, not separate hardware
    latches. */
-static void updateLycCoinc(void) { g.lycCoinc = (g.ly == g.lyc) ? 4 : 0; }
+static void updateLycCoinc(void) {
+    uint8_t now = (g.ly == g.lyc) ? 4 : 0;
+    /* [A] Same 2026-12-28 observation as MODE2_DOTS: the LYC
+       anchor's relative boundary was 1 unit (4T) shorter than
+       the STAT mode-2 anchor's, in all five conditions, on
+       one DMG and one CGB-D. Modelled here as the LYC
+       interrupt source asserting LYC_IRQ_DELAY_DOTS dots
+       after coincidence begins. This is a fitted relative
+       offset, not a measured absolute landing dot; whether
+       the STAT flag bit itself also lags is unobserved, so
+       the flag (lycCoinc) still updates immediately and only
+       the interrupt source is delayed. LYC writes that create
+       coincidence mid-line, other lines and double speed were
+       not measured: same delay is applied, UNKNOWN. */
+    if (now && !g.lycCoinc) g.lycCoincDelay = LYC_IRQ_DELAY_DOTS;
+    if (!now) g.lycCoincDelay = 0;
+    g.lycCoinc = now;
+}
 static void ppuSetMode(int m) {
     if (m == g.mode) return;
     g.statMode = m; g.statModeDelay = 0;
@@ -1810,7 +1848,7 @@ static void updateStat(void) {
        manual's "stops" taken literally. OR-of-sources with a
        rising edge is the naive shape (unknown). */
     if (g.lcdc & 0x80) {
-        if (g.lycCoinc && (g.stat & 0x40)) line = 1;
+        if (g.lycCoinc && g.lycCoincDelay == 0 && (g.stat & 0x40)) line = 1;
         if (g.statMode == 0 && (g.stat & 0x08)) line = 1;
         if (g.statMode == 2 && (g.stat & 0x20)) line = 1;
         if (g.statMode == 1 && (g.stat & 0x10)) line = 1;
@@ -2100,6 +2138,7 @@ static void mode3Dot(void) {
 static void ppuDot(void) {
     g.pendDots = 0; /* dead GBEmu landing mechanism: never executed;
                        PPU writes land in wr() at dot 0 (unknown phase) */
+    if (g.lycCoincDelay > 0 && --g.lycCoincDelay == 0) updateStat();
     g.dot++;
     if (g.ly < 144) {
         if (g.mode == 2) {
@@ -2612,9 +2651,21 @@ static int irLight(void) {
 
 static int blocked(uint16_t a, int isWrite);
 /* PPU register reads (manual ch.2 sec.1.6/1.8/2.3): LCDC, STAT,
-   SCY/SCX, LY, LYC, WY/WX are readable; DMA (FF46) and the DMG
-   palettes BGP/OBP0/OBP1 are marked write-only, so their read
-   value is UNKNOWN and $FF is the placeholder. Unused bits of
+   SCY/SCX, LY, LYC, WY/WX are readable; DMA (FF46) is marked
+   write-only, so its read value is UNKNOWN and $FF is the
+   placeholder. The DMG palettes BGP/OBP0/OBP1 are also marked
+   write-only in the manual, but a physical observation on
+   2026-12-28 (one DMG, probe ROM rom2-readback-dmg-v2, screen
+   V2 P0 C0 5E5E, timeouts 0, reproduced after power cycle;
+   and one CGB-D in CGB mode, rom2-readback-cgb-v2, V2 P0/P1
+   C1 55E6, all 64 entries, checksum recomputed, reproduced)
+   showed the written value read back unchanged for all eight
+   bits, including OBP low bits (written E4,1B,00,FF,54,FF,A9
+   read back E4,1B,00,FF,54,FF,A9 on both units). Predictions
+   and falsification conditions were fixed before measuring.
+   So BGP/OBP reads return the stored value on both DMG and
+   CGB paths here. Scope is those two units and that
+   condition; not generalised. Unused bits of
    readable registers read 0 (placeholder). CGB-only PPU
    registers (VBK, HDMA1-5, BCPS/BCPD, OCPS/OCPD) exist only in
    CGB mode: the manual says VBK cannot be used in DMG mode
@@ -2646,9 +2697,9 @@ static uint8_t ioRead(uint16_t a) {
     case 0xFF44: return g.ly; /* 0-153, 144-153 VBlank (manual); no early-0 edge stated */
     case 0xFF45: return g.lyc;
     case 0xFF46: return 0xFF; /* write-only in the manual; read value unknown */
-    case 0xFF47: return 0xFF; /* BGP write-only */
-    case 0xFF48: return 0xFF; /* OBP0 write-only */
-    case 0xFF49: return 0xFF; /* OBP1 write-only */
+    case 0xFF47: return g.bgp; /* read-back observed 2026-12-28, see above */
+    case 0xFF48: return g.obp0;
+    case 0xFF49: return g.obp1;
     case 0xFF4A: return g.wy;
     case 0xFF4B: return g.wx;
     }
